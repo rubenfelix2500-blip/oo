@@ -1,0 +1,56 @@
+name: Windows EXE
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults: { run: { shell: 'msys2 {0}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-vulkan-headers
+            mingw-w64-clang-x86_64-vulkan-loader
+            mingw-w64-clang-x86_64-shaderc
+            curl zip unzip
+      - name: Abrir o zip do projeto (se existir)
+        run: |
+          for z in *.zip; do [ -f "$z" ] && unzip -oq "$z" && echo "Extraido: $z"; done; true
+      - name: Localizar o projeto
+        run: |
+          F=$(find . -path '*app/src/main/cpp/CMakeLists.txt' | head -1)
+          if [ -z "$F" ]; then
+            echo "ERRO: este repositorio nao tem o projeto (app/src/main/cpp/CMakeLists.txt)."
+            echo "Envia para aqui TODO o conteudo do zip: pastas app, win, server e ficheiros gradle."
+            echo "--- Ficheiros que existem agora no repositorio:"; find . -not -path './.git/*' -type f | head -40
+            exit 1
+          fi
+          CPP=$(dirname "$F")
+          ROOT=$(cd "$CPP/../../../.." && pwd)
+          [ -f "$ROOT/win/platform_win.cpp" ] || { echo "Falta a pasta win/ ao lado de app/ (em $ROOT)"; ls "$ROOT"; exit 1; }
+          echo "CPP=$(cd $CPP && pwd)" >> $GITHUB_ENV
+          echo "ROOT=$ROOT" >> $GITHUB_ENV
+      - name: Bibliotecas (stb_image e miniaudio)
+        run: |
+          mkdir -p "$ROOT/win/third_party"
+          curl -fL -o "$ROOT/win/third_party/stb_image.h" https://raw.githubusercontent.com/nothings/stb/master/stb_image.h
+          curl -fL -o "$ROOT/win/third_party/miniaudio.h" https://raw.githubusercontent.com/mackron/miniaudio/0.11.22/miniaudio.h
+      - name: Diagnostico Vulkan
+        run: |
+          pacman -Ql mingw-w64-clang-x86_64-vulkan-loader | grep -iE "\.(a|dll)$" || true
+      - name: Compilar
+        run: |
+          cmake -S "$CPP" -B "$GITHUB_WORKSPACE/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build "$GITHUB_WORKSPACE/build"
+      - name: Empacotar
+        run: |
+          mkdir -p dist
+          cp "$GITHUB_WORKSPACE/build/UnrealisticEngine5.exe" dist/
+          echo "Executa o UnrealisticEngine5.exe. Os teus projetos ficam em Documentos/UnrealisticEngine. Precisa de uma placa grafica com Vulkan (drivers atualizados)." > dist/LEIA-ME.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: UnrealisticEngine5-Windows, path: dist/ }
